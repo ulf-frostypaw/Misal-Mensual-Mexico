@@ -28,3 +28,79 @@ body {
 .misal-fade-out {
   animation: misal-fade 0.15s ease-out reverse;
 }
+
+/* Diseño para impresión: un mes por página A4 horizontal, sin fondo de color,
+   colores litúrgicos exactos y sin header, índice, botones ni leyendas flotantes. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 0;
+  }
+
+  html,
+  body,
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+  }
+
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #root,
+  #root > div {
+    background: #ffffff !important;
+  }
+
+  .calendar-layout {
+    display: block !important;
+  }
+
+  .calendar-month {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 5mm 6mm !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .calendar-day,
+  .calendar-blank {
+    min-height: 4.9rem !important;
+  }
+
+  .calendar-month h2 {
+    margin-bottom: 0.5rem !important;
+    font-size: 1.35rem !important;
+  }
+
+  .calendar-month:not(:first-of-type) {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .calendar-legend {
+    background: #ffffff !important;
+    border-top-color: #e4ddcf !important;
+    margin-top: 1rem !important;
+    padding: 1rem 6mm !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

@@ -15,6 +15,7 @@ const modules = import.meta.glob('./pages/misal/**/*.mdx', {
       date?: string
       color?: string
       featured_saint?: string[]
+      featured_activity?: string[]
       featured_image?: string
     }
   }
@@ -51,6 +52,7 @@ export interface MisalEntry {
   raw: string
   color?: string
   featured_saint?: string[]
+  featured_activity?: string[]
   featured_image?: string
   component: ComponentType
 }
@@ -97,6 +99,7 @@ function buildEntries(): MisalEntry[] {
       date: fm.date ?? fallbackDate,
       color: fm.color,
       featured_saint: fm.featured_saint,
+      featured_activity: fm.featured_activity,
       featured_image: fm.featured_image,
       filePath: filePath.replace(/^\.\//, 'src/'),
       raw: getRawContent(filePath),

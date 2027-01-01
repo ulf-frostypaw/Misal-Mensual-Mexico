@@ -18,7 +18,7 @@ export default function BackToTop() {
       type="button"
       onClick={scrollToTop}
       aria-label="Volver arriba"
-      className={`fixed bottom-6 right-6 z-50 inline-flex h-11 w-11 items-center justify-center rounded-full bg-misal-red text-white shadow-lg transition hover:bg-misal-gold focus:outline-none focus:ring-2 focus:ring-misal-gold ${
+      className={`no-print fixed bottom-6 right-6 z-50 inline-flex h-11 w-11 items-center justify-center rounded-full bg-misal-red text-white shadow-lg transition hover:bg-misal-gold focus:outline-none focus:ring-2 focus:ring-misal-gold ${
         visible ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
     >

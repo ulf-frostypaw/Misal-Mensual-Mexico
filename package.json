@@ -9,11 +9,14 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "generar:misal": "bun scripts/generar-misal.mjs",
+    "generar:calendario": "node scripts/generar-calendario.mjs 2027",
     "importar:misal": "node scripts/importar-misal.mjs"
   },
   "dependencies": {
     "@mdx-js/react": "^3.1.1",
     "@mdx-js/rollup": "^3.1.1",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-helmet-async": "^3.0.0",

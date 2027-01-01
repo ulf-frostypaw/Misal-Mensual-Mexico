@@ -102,7 +102,7 @@ export default function Layout({ children, title, date, color, autoHideHeader = 
       <Helmet>
         <title>{title ?? import.meta.env.VITE_APP_NAME}</title>
       </Helmet>
-      <header ref={headerRef} className={`bg-gradient-to-b from-misal-cream to-[#f6efe3] border-b border-[#e4ddcf] px-6 py-10 text-center ${
+      <header ref={headerRef} className={`no-print bg-gradient-to-b from-misal-cream to-[#f6efe3] border-b border-[#e4ddcf] px-6 py-10 text-center ${
         autoHideHeader
           ? `sticky top-0 z-40 transition-transform duration-300 ease-out ${hidden ? '-translate-y-full' : 'translate-y-0'}`
           : ''
@@ -123,7 +123,7 @@ export default function Layout({ children, title, date, color, autoHideHeader = 
         </div>
       </header>
       <main className="flex-1 w-[95%] mx-auto px-5 py-10">{children}</main>
-      <footer className="border-t border-[#e8ddcf] py-6 text-center text-xs tracking-[0.2em] uppercase text-misal-ink/60">
+      <footer className="no-print border-t border-[#e8ddcf] py-6 text-center text-xs tracking-[0.2em] uppercase text-misal-ink/60">
         <span>{import.meta.env.VITE_APP_NAME}</span>
       </footer>
     </div>

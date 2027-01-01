@@ -12,6 +12,11 @@ interface CopySectionProps {
 // Si no tiene título (contenido separado por ---), se muestra solo el cuadro.
 export default function CopySection({ id, title, children }: CopySectionProps) {
   const [copied, setCopied] = useState(false)
+  // La sección de Notas (actividades del día) usa un color distinto al misal.
+  const isNotes = id === 'notas'
+  const sectionClass = isNotes
+    ? 'scroll-mt-6 rounded-lg border border-misal-gold/40 border-l-4 border-l-misal-gold bg-[#f9f0db] p-5 shadow-sm text-[#6b5218] [&_p]:mb-2 [&_p]:text-[#6b5218] [&_strong]:text-[#5f4712] [&_h2]:text-misal-gold'
+    : 'scroll-mt-6'
 
   const handleCopy = async () => {
     const text = getSubtitle(children)
@@ -26,21 +31,28 @@ export default function CopySection({ id, title, children }: CopySectionProps) {
   }
 
   return (
-    <section
-      id={id}
-      className="scroll-mt-6 bg-misal-cream border border-[#e4ddcf] rounded-xl p-7 shadow-sm"
-    >
+    <section id={id} className={sectionClass}>
       {title && (
-        <div className="flex items-center justify-between gap-4 mb-5">
-          <h2 className="text-xl font-bold tracking-[0.12em] uppercase text-misal-red">{title}</h2>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#e4ddcf] bg-transparent px-4 py-1.5 text-sm font-medium text-misal-ink/70 transition hover:bg-misal-gold hover:text-white hover:border-misal-gold focus:outline-none focus:ring-2 focus:ring-misal-gold"
-            aria-label={`Copiar ${title}`}
+        <div className={`flex items-center justify-between gap-4 ${isNotes ? 'mb-3' : 'mb-4'}`}>
+          <h2
+            className={
+              isNotes
+                ? 'text-base font-semibold tracking-wide text-misal-gold'
+                : 'text-xl font-bold tracking-[0.12em] uppercase text-misal-red'
+            }
           >
-            {copied ? <span>✓ Copiado</span> : <span>Copiar</span>}
-          </button>
+            {title}
+          </h2>
+          {!isNotes && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#e4ddcf] bg-transparent px-4 py-1.5 text-sm font-medium text-misal-ink/70 transition hover:bg-misal-gold hover:text-white hover:border-misal-gold focus:outline-none focus:ring-2 focus:ring-misal-gold"
+              aria-label={`Copiar ${title}`}
+            >
+              {copied ? <span>✓ Copiado</span> : <span>Copiar</span>}
+            </button>
+          )}
         </div>
       )}
       <div className="leading-relaxed text-misal-ink">{children}</div>

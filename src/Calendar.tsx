@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { jsPDF as JsPdf } from 'jspdf'
 import type { MisalEntry } from './router'
 
 interface CalendarProps {
@@ -60,6 +61,83 @@ const SEASON_RGB: Record<string, string> = {
   Pascua: '255, 255, 255',
 }
 
+// Genera un PDF con una captura por mes (una página A4 horizontal por cada mes
+// del calendario). Las capturas se hacen a ancho de escritorio para que se vean
+// los badges de santos y actividades aunque se esté viendo en pantalla chica.
+async function generateCalendarPdf(monthKeys: string[], filename: string): Promise<void> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf'),
+  ])
+
+  const sections = monthKeys
+    .map((key) => document.getElementById(`mes-${key}`))
+    .filter((el): el is HTMLElement => el instanceof HTMLElement)
+
+  if (sections.length === 0) {
+    throw new Error('No hay meses para exportar')
+  }
+
+  // Ancho fijo tipo A4 horizontal; el alto de cada página se ajusta al
+  // contenido del mes para no dejar franjas vacías arriba y abajo.
+  const pageWidth = 297
+  let pdf: JsPdf | null = null
+
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i]
+    const canvas = await html2canvas(section, {
+      scale: 2,
+      // Fondo blanco: la hoja no lleva color de fondo, pero sí se conservan
+      // los colores litúrgicos de los días y los badges.
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      logging: false,
+      windowWidth: 1600,
+      onclone: (doc) => {
+        const cloned = doc.getElementById(section.id)
+        if (cloned) {
+          cloned.style.backgroundColor = '#ffffff'
+          // Márgenes internos más estrechos para aprovechar toda la hoja.
+          cloned.style.padding = '6px 10px'
+          const heading = cloned.querySelector('h2')
+          if (heading instanceof HTMLElement) {
+            heading.style.marginBottom = '4px'
+            heading.style.lineHeight = '1.1'
+          }
+          // html2canvas dibuja el texto ~2px más abajo que el navegador.
+          // Compensamos moviendo el texto hacia arriba dentro de la etiqueta
+          // sin cambiar su altura (menos padding arriba, más abajo).
+          cloned.querySelectorAll<HTMLElement>('.calendar-label').forEach((label) => {
+            label.style.paddingTop = '0px'
+            label.style.paddingBottom = '5px'
+          })
+        }
+      },
+    })
+
+    const pageHeight = (pageWidth * canvas.height) / canvas.width
+    if (!pdf) {
+      pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: [pageWidth, pageHeight],
+      })
+    } else {
+      pdf.addPage([pageWidth, pageHeight], 'landscape')
+    }
+    pdf.addImage(
+      canvas.toDataURL('image/jpeg', 0.95),
+      'JPEG',
+      0,
+      0,
+      pageWidth,
+      pageHeight,
+    )
+  }
+
+  pdf?.save(filename)
+}
+
 // Agrupa las entradas por año y mes (usando el número de mes de la carpeta).
 function groupByMonth(entries: MisalEntry[]): Map<string, MisalEntry[]> {
   const groups = new Map<string, MisalEntry[]>()
@@ -111,14 +189,33 @@ function easterDate(year: number): Date {
   return new Date(year, month - 1, day)
 }
 
+// Domingo de la Epifanía en México: el domingo entre el 2 y el 8 de enero.
+function epiphanyDate(year: number): Date {
+  for (let day = 2; day <= 8; day++) {
+    const d = new Date(year, 0, day)
+    if (d.getDay() === 0) return d
+  }
+  return new Date(year, 0, 6)
+}
+
+// Bautismo del Señor: domingo siguiente a la Epifanía; si la Epifanía cae
+// en 7 u 8 de enero, se celebra el lunes inmediato.
+function baptismDate(year: number): Date {
+  const epiphany = epiphanyDate(year)
+  const baptism = new Date(epiphany)
+  baptism.setDate(baptism.getDate() + (epiphany.getDate() >= 7 ? 1 : 7))
+  return baptism
+}
+
 // Devuelve el nombre del tiempo litúrgico para una fecha dada.
 function liturgicalSeason(date: Date): string {
   const y = date.getFullYear()
   const month = date.getMonth() + 1
   const day = date.getDate()
 
-  // Navidad: 25 dic - 6 ene (hasta la Epifanía).
-  if ((month === 12 && day >= 25) || (month === 1 && day <= 6)) return 'Navidad'
+  // Navidad: 25 dic - Bautismo del Señor (incluido).
+  const baptism = baptismDate(y)
+  if ((month === 12 && day >= 25) || (month === 1 && date <= baptism)) return 'Navidad'
 
   // Adviento: 4 domingos antes de Navidad hasta el 24 de diciembre.
   const christmas = new Date(y, 11, 25)
@@ -130,19 +227,17 @@ function liturgicalSeason(date: Date): string {
   adventStart.setDate(adventStart.getDate() - adventOffset)
   if (date >= adventStart && date <= new Date(y, 11, 24)) return 'Adviento'
 
-  // Cuaresma: Miércoles de Ceniza (46 días antes de Pascua) hasta el sábado
-  // anterior al Domingo de Ramos.
+  // Cuaresma: Miércoles de Ceniza (46 días antes de Pascua) hasta el Miércoles
+  // Santo (incluye Domingo de Ramos y la Semana Santa).
   const easter = easterDate(y)
   const ashWednesday = new Date(easter)
   ashWednesday.setDate(ashWednesday.getDate() - 46)
-  const palmSunday = new Date(easter)
-  palmSunday.setDate(palmSunday.getDate() - 7)
-  if (date >= ashWednesday && date < palmSunday) return 'Cuaresma'
-
-  // Triduo Pascual: Jueves Santo, Viernes Santo, Sábado Santo y Domingo de Pascua.
   const holyThursday = new Date(easter)
   holyThursday.setDate(holyThursday.getDate() - 3)
-  if (date >= holyThursday && date <= easter) return 'Triduo Pascual'
+  if (date >= ashWednesday && date < holyThursday) return 'Cuaresma'
+
+  // Triduo Pascual: Jueves Santo, Viernes Santo y Sábado Santo.
+  if (date >= holyThursday && date < easter) return 'Triduo Pascual'
 
   // Pascua: desde el Domingo de Resurrección hasta Pentecostés (50 días después).
   const pentecost = new Date(easter)
@@ -155,6 +250,137 @@ function liturgicalSeason(date: Date): string {
 
 // Devuelve la clave `YYYY-MM` del mes actual (hoy) si está en el índice; si no,
 // la primera disponible. Sirve para abrir y resaltar el mes en el que estamos.
+// Quita la etiqueta de inicio/fin que se agrega a las ocurrencias de varias
+// jornadas (ej. "Semana Santa (inicio)" -> "Semana Santa").
+function activityBaseName(name: string): string {
+  return name.replace(/\s*\((inicio|fin)\)\s*$/i, '').trim()
+}
+
+function dateKeyToDayNumber(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  return Date.UTC(y, m - 1, d) / 86400000
+}
+
+interface MultiDayRun {
+  name: string
+  start: string
+  end: string
+}
+
+// Detecta actividades que ocurren en días consecutivos (mismo nombre base) y
+// las agrupa en una sola corrida para dibujarlas como una línea que abarca
+// todos esos días en lugar de un badge por día.
+function buildMultiDayRuns(entries: MisalEntry[]): {
+  runs: MultiDayRun[]
+  memberKeys: Set<string>
+} {
+  const datesByBase = new Map<string, Map<string, string[]>>()
+  for (const entry of entries) {
+    for (const activity of entry.featured_activity ?? []) {
+      const base = activityBaseName(activity)
+      if (!base) continue
+      let dates = datesByBase.get(base)
+      if (!dates) {
+        dates = new Map()
+        datesByBase.set(base, dates)
+      }
+      const list = dates.get(entry.date) ?? []
+      list.push(activity)
+      dates.set(entry.date, list)
+    }
+  }
+
+  const runs: MultiDayRun[] = []
+  const memberKeys = new Set<string>()
+  const markRun = (base: string, dateMap: Map<string, string[]>, start: string, end: string) => {
+    const startDn = dateKeyToDayNumber(start)
+    const endDn = dateKeyToDayNumber(end)
+    if (endDn - startDn < 1) return
+    runs.push({ name: base, start, end })
+    for (const [date, originals] of dateMap) {
+      const dn = dateKeyToDayNumber(date)
+      if (dn < startDn || dn > endDn) continue
+      for (const original of originals) memberKeys.add(`${date}::${original}`)
+    }
+  }
+
+  for (const [base, dateMap] of datesByBase) {
+    const sorted = [...dateMap.keys()].sort()
+    if (sorted.length < 2) continue
+    let runStart = sorted[0]
+    let prev = sorted[0]
+    for (let i = 1; i < sorted.length; i++) {
+      const current = sorted[i]
+      if (dateKeyToDayNumber(current) - dateKeyToDayNumber(prev) === 1) {
+        prev = current
+      } else {
+        markRun(base, dateMap, runStart, prev)
+        runStart = current
+        prev = current
+      }
+    }
+    markRun(base, dateMap, runStart, prev)
+  }
+
+  return { runs, memberKeys }
+}
+
+interface WeekSpan {
+  name: string
+  startCol: number
+  endCol: number
+  lane: number
+}
+
+// Calcula los segmentos de cada corrida multi-día que caen dentro de una semana
+// del mes, y les asigna un carril para que no se encimen.
+function spansForWeek(
+  week: (number | null)[],
+  year: number,
+  month: number,
+  runs: MultiDayRun[],
+): WeekSpan[] {
+  const dayCols = new Map<number, number>()
+  week.forEach((day, col) => {
+    if (day !== null) dayCols.set(day, col)
+  })
+  const days = [...dayCols.keys()].sort((a, b) => a - b)
+  if (days.length === 0) return []
+  const firstCol = dayCols.get(days[0])!
+  const lastCol = dayCols.get(days[days.length - 1])!
+  const weekStartDn = Date.UTC(year, month - 1, days[0]) / 86400000
+  const weekEndDn = Date.UTC(year, month - 1, days[days.length - 1]) / 86400000
+
+  const overlapping = runs
+    .map((run) => ({
+      run,
+      startDn: dateKeyToDayNumber(run.start),
+      endDn: dateKeyToDayNumber(run.end),
+    }))
+    .filter(({ startDn, endDn }) => startDn <= weekEndDn && endDn >= weekStartDn)
+    .sort((a, b) => a.startDn - b.startDn || b.endDn - a.endDn)
+
+  const spans: WeekSpan[] = []
+  const laneEnds: number[] = []
+  for (const { run, startDn, endDn } of overlapping) {
+    const clampedStart = Math.max(startDn, weekStartDn)
+    const clampedEnd = Math.min(endDn, weekEndDn)
+    const startDay = new Date(clampedStart * 86400000).getUTCDate()
+    const endDay = new Date(clampedEnd * 86400000).getUTCDate()
+    const startCol = dayCols.get(startDay) ?? firstCol
+    const endCol = dayCols.get(endDay) ?? lastCol
+    let lane = laneEnds.findIndex((lastEnd) => lastEnd < startCol)
+    if (lane === -1) {
+      lane = laneEnds.length
+      laneEnds.push(endCol)
+    } else {
+      laneEnds[lane] = endCol
+    }
+    spans.push({ name: run.name, startCol, endCol, lane })
+  }
+  return spans
+}
+
 function currentMonthKey(monthKeys: string[]): string | null {
   if (monthKeys.length === 0) return null
   const now = new Date()
@@ -165,13 +391,18 @@ function currentMonthKey(monthKeys: string[]): string | null {
 export default function Calendar({ entries, onNavigate }: CalendarProps) {
   const byMonth = groupByMonth(entries)
   const years = yearsOf(entries)
+  const multiDay = useMemo(() => buildMultiDayRuns(entries), [entries])
 
-  // Genera los meses desde septiembre del primer año en adelante: para el primer
-  // año empieza en septiembre y los siguientes años arrancan en enero.
+  // Genera los meses de cada año según los archivos disponibles: desde el
+  // primer hasta el último mes con contenido (un año completo muestra enero–diciembre).
   const monthKeys: string[] = []
-  years.forEach((year, idx) => {
-    const startMonth = idx === 0 ? 9 : 1
-    for (let m = startMonth; m <= 12; m++) {
+  years.forEach((year) => {
+    const monthsOfYear = [...byMonth.keys()]
+      .filter((k) => k.startsWith(`${year}-`))
+      .map((k) => Number(k.split('-')[1]))
+    const startMonth = monthsOfYear.length ? Math.min(...monthsOfYear) : 1
+    const endMonth = monthsOfYear.length ? Math.max(...monthsOfYear) : 12
+    for (let m = startMonth; m <= endMonth; m++) {
       monthKeys.push(`${year}-${String(m).padStart(2, '0')}`)
     }
   })
@@ -184,6 +415,9 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
   )
   // Mes visible actualmente según el scroll, para resaltarlo en el índice.
   const [activeMonth, setActiveMonth] = useState<string | null>(initialMonth)
+  // Estado de la exportación a PDF del calendario.
+  const [pdfLoading, setPdfLoading] = useState(false)
+  const [pdfError, setPdfError] = useState<string | null>(null)
 
   // Scroll spy: marca como "mes actual" el último mes cuya parte superior ya
   // cruzó por debajo del header sticky.
@@ -231,10 +465,25 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
     document.getElementById(`mes-${initialMonth}`)?.scrollIntoView({ block: 'start' })
   }, [])
 
+  const handleDownloadPdf = async () => {
+    if (pdfLoading) return
+    setPdfLoading(true)
+    setPdfError(null)
+    try {
+      const yearsLabel = years.length ? years.join('-') : ''
+      await generateCalendarPdf(monthKeys, `calendario-${yearsLabel || 'misal'}.pdf`)
+    } catch (error) {
+      console.error('No se pudo generar el PDF del calendario', error)
+      setPdfError('No se pudo generar el PDF. Intenta de nuevo.')
+    } finally {
+      setPdfLoading(false)
+    }
+  }
+
   return (
-    <div className="lg:grid lg:grid-cols-[14rem_1fr] lg:gap-6 items-start">
+    <div className="calendar-layout lg:grid lg:grid-cols-[14rem_1fr] lg:gap-6 items-start">
       {/* Índice lateral: dropdown por años de los próximos meses. Solo visible en pantallas grandes. */}
-      <aside className="hidden lg:block bg-misal-cream border border-[#e4ddcf] rounded-xl p-5 lg:sticky lg:top-[var(--header-offset)] lg:transition-[top] lg:duration-300 lg:ease-out">
+      <aside className="no-print hidden lg:block bg-misal-cream border border-[#e4ddcf] rounded-xl p-5 lg:sticky lg:top-[var(--header-offset)] lg:transition-[top] lg:duration-300 lg:ease-out">
         <h2 className="text-lg font-bold tracking-[0.1em] uppercase text-misal-red mb-4">
           Índice
         </h2>
@@ -287,6 +536,32 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
 
       {/* Calendarios por mes */}
       <div className="space-y-8">
+        {/* Acciones de impresión. En pantalla se ocultan al imprimir (no-print). */}
+        <div className="no-print flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={pdfLoading}
+                className="inline-flex items-center gap-2 rounded-full border border-misal-gold bg-misal-gold px-4 py-2 text-sm font-semibold text-white transition hover:bg-misal-red hover:border-misal-red disabled:cursor-wait disabled:opacity-60"
+              >
+                {pdfLoading ? 'Generando PDF…' : 'Descargar PDF (12 páginas)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 rounded-full border border-misal-gold bg-misal-cream px-4 py-2 text-sm font-semibold text-misal-red transition hover:bg-misal-gold hover:text-white"
+              >
+                Imprimir
+              </button>
+            </div>
+            <span className="text-xs text-misal-ink/60">
+              Un mes por página (A4 horizontal) · 12 páginas
+            </span>
+            {pdfError && <span className="text-xs text-misal-red">{pdfError}</span>}
+          </div>
+        </div>
         {monthKeys.map((key) => {
           const [yearStr, monthStr] = key.split('-')
           const year = Number(yearStr)
@@ -297,13 +572,27 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
           const firstWeekday = dayOfWeek(`${key}-01`)
           // offset para que la semana empiece en lunes (getDay: 0=domingo).
           const leadingBlanks = (firstWeekday + 6) % 7
+          // Agrupa los días del mes en semanas (lunes a domingo).
+          const weeks: (number | null)[][] = []
+          let currentWeek: (number | null)[] = Array.from({ length: leadingBlanks }, () => null)
+          for (let day = 1; day <= totalDays; day++) {
+            currentWeek.push(day)
+            if (currentWeek.length === 7) {
+              weeks.push(currentWeek)
+              currentWeek = []
+            }
+          }
+          if (currentWeek.length > 0) {
+            while (currentWeek.length < 7) currentWeek.push(null)
+            weeks.push(currentWeek)
+          }
 
           return (
             <section
               key={key}
               id={`mes-${key}`}
               data-month-key={key}
-              className="scroll-mt-44 bg-misal-cream border border-[#e4ddcf] rounded-xl p-6"
+              className="calendar-month scroll-mt-44 bg-misal-cream border border-[#e4ddcf] rounded-xl p-6"
             >
               <h2 className="mb-4 text-center text-2xl font-semibold tracking-wide text-misal-red">
                 {MONTH_NAMES[month - 1]} {year}
@@ -317,22 +606,41 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-                {Array.from({ length: leadingBlanks }).map((_, i) => (
-                  <div key={`blank-${i}`} className="aspect-square min-h-[2.75rem] sm:min-h-[5.5rem]" />
-                ))}
-                {Array.from({ length: totalDays }).map((_, i) => {
-                  const day = i + 1
-                  const entry = byDay.get(day)
-                  const season = liturgicalSeason(new Date(year, month - 1, day))
-                  const seasonStyle = SEASON_STYLES[season] ?? SEASON_STYLES['Tiempo Ordinario']
-                  const accent = entry?.color
-                    ? COLOR_DOTS[entry.color.toLowerCase()] ?? DEFAULT_DOT
-                    : undefined
-                  // Imagen de fondo: usa featured_image si existe (ruta del proxy o URL),
-                  // si no usa el color sólido del tiempo litúrgico.
-                  const saints = entry?.featured_saint ?? []
-                  const featuredImage = entry?.featured_image
+              <div className="space-y-1 sm:space-y-1.5">
+                {weeks.map((week, weekIndex) => {
+                  const spans = spansForWeek(week, year, month, multiDay.runs)
+                  const laneCount = spans.reduce((max, span) => Math.max(max, span.lane + 1), 0)
+                  return (
+                    <div key={`week-${weekIndex}`}>
+                      <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+                        {week.map((day, col) => {
+                          if (day === null) {
+                            return (
+                              <div
+                                key={`blank-${col}`}
+                                className="calendar-blank min-h-[2.75rem] sm:min-h-[6.5rem]"
+                              />
+                            )
+                          }
+                          const entry = byDay.get(day)
+                          const season = liturgicalSeason(new Date(year, month - 1, day))
+                          const seasonStyle = SEASON_STYLES[season] ?? SEASON_STYLES['Tiempo Ordinario']
+                          const accent = entry?.color
+                            ? COLOR_DOTS[entry.color.toLowerCase()] ?? DEFAULT_DOT
+                            : undefined
+                          // Imagen de fondo: usa featured_image si existe (ruta del proxy o URL),
+                          // si no usa el color sólido del tiempo litúrgico.
+                          const saints = entry?.featured_saint ?? []
+                          const allActivities = entry?.featured_activity ?? []
+                          // Las actividades de varios días se dibujan como una línea
+                          // aparte; aquí solo quedan las de un solo día.
+                          const activities = entry
+                            ? allActivities.filter(
+                                (activity) =>
+                                  !multiDay.memberKeys.has(`${entry.date}::${activity}`),
+                              )
+                            : []
+                          const featuredImage = entry?.featured_image
                   const bgUrl = featuredImage
                     ? featuredImage.startsWith('/') || featuredImage.startsWith('http')
                       ? featuredImage
@@ -345,8 +653,12 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
                       type="button"
                       onClick={() => entry && onNavigate(entry.url)}
                       disabled={!entry}
-                      title={saints.length ? `${saints.join(', ')} — ${season}` : season}
-                      className={`group relative isolate flex aspect-square min-h-[2.75rem] flex-col items-center overflow-hidden rounded border border-[#e4ddcf] p-0.5 transition disabled:opacity-60 disabled:cursor-default sm:min-h-[5.5rem] sm:p-1.5 ${seasonStyle.text} ${seasonStyle.border}`}
+                      title={
+                        saints.length || allActivities.length
+                          ? `${[...saints, ...allActivities].join(' — ')} — ${season}`
+                          : season
+                      }
+                      className={`calendar-day group relative isolate flex min-h-[2.75rem] flex-col items-center overflow-hidden rounded border border-[#e4ddcf] p-0.5 transition disabled:opacity-60 disabled:cursor-default sm:min-h-[6.5rem] sm:p-1 ${seasonStyle.text} ${seasonStyle.border}`}
                     >
                       {entry && bgUrl ? (
                         <>
@@ -354,14 +666,14 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
                               Solo visible en pantallas medianas en adelante. */}
                           <span
                             aria-hidden
-                            className="absolute inset-0 -z-20 hidden bg-cover bg-center transition-transform duration-500 ease-out group-hover:scale-110 sm:block"
+                            className="absolute inset-0 hidden bg-cover bg-center transition-transform duration-500 ease-out group-hover:scale-110 sm:block"
                             style={{ backgroundImage: `url(${bgUrl})` }}
                           />
                           {/* Degradado de abajo hacia arriba con el color litúrgico.
                               Solo visible en pantallas medianas en adelante. */}
                           <span
                             aria-hidden
-                            className="absolute inset-0 -z-10 hidden sm:block"
+                            className="absolute inset-0 hidden sm:block"
                             style={{
                               background: `linear-gradient(to top, rgba(${seasonRgb}, 0.95) 0%, rgba(${seasonRgb}, 0.6) 40%, rgba(${seasonRgb}, 0) 100%)`,
                             }}
@@ -369,20 +681,33 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
                         </>
                       ) : (
                         /* Sin imagen: color sólido del tiempo litúrgico. */
-                        <span aria-hidden className={`absolute inset-0 -z-20 ${seasonStyle.bg}`} />
+                        <span aria-hidden className={`absolute inset-0 ${seasonStyle.bg}`} />
                       )}
-                      <span className="text-sm font-bold drop-shadow sm:text-lg">{day}</span>
+                      <span className="relative z-10 text-sm font-bold drop-shadow sm:text-lg">{day}</span>
                       {/* Badges y barra de acento anclados abajo. Los badges se ocultan en
                           pantallas muy pequeñas para que no se sobrepongan. */}
-                      <span className="mt-auto flex w-full flex-col items-center gap-0.5">
+                      <span className="relative z-10 mt-auto flex w-full flex-col items-center gap-0.5">
                         {saints.length > 0 && (
                           <span className="hidden flex-col items-center gap-0.5 sm:flex">
                             {saints.map((s) => (
                               <span
                                 key={s}
-                                className="rounded bg-misal-red px-2 py-0.5 text-center text-xs font-semibold leading-tight text-white shadow-sm sm:text-sm"
+                                className="calendar-label rounded bg-misal-red px-1.5 py-0.5 text-center text-xs font-semibold leading-tight text-white shadow-sm sm:text-sm sm:leading-tight"
                               >
                                 {s}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                        {activities.length > 0 && (
+                          <span className="hidden w-full flex-col items-center gap-0.5 sm:flex">
+                            {activities.map((activity, idx) => (
+                              <span
+                                key={`${activity}-${idx}`}
+                                title={activity}
+                                className="calendar-label block w-full whitespace-normal break-words rounded bg-misal-gold px-1.5 py-0.5 text-center text-xs font-semibold leading-tight text-white shadow-sm sm:text-sm sm:leading-tight"
+                              >
+                                {activity}
                               </span>
                             ))}
                           </span>
@@ -390,6 +715,30 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
                         {accent && <span className={`block h-1 w-full rounded sm:h-1.5 ${accent}`} />}
                       </span>
                     </button>
+                          )
+                        })}
+                      </div>
+                      {spans.length > 0 && (
+                        <div
+                          className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5"
+                          style={{ gridTemplateRows: `repeat(${laneCount}, minmax(1.75rem, auto))` }}
+                        >
+                          {spans.map((span, idx) => (
+                            <span
+                              key={`${span.name}-${idx}`}
+                              style={{
+                                gridColumn: `${span.startCol + 1} / ${span.endCol + 2}`,
+                                gridRow: span.lane + 1,
+                              }}
+                              title={span.name}
+                              className="calendar-label flex items-center justify-center whitespace-normal break-words rounded bg-misal-gold px-2 py-0.5 text-center text-xs font-semibold leading-tight text-white shadow-sm sm:text-sm sm:leading-tight"
+                            >
+                              {span.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )
                 })}
               </div>
@@ -399,8 +748,8 @@ export default function Calendar({ entries, onNavigate }: CalendarProps) {
       </div>
 
       {/* Leyenda de tiempos litúrgicos, al final de la página */}
-      <div className="lg:col-span-2 mt-10 border-t border-[#e4ddcf] pt-6">
-        <h3 className="text-lg font-bold tracking-[0.1em] uppercase text-misal-red mb-4">
+      <div className="calendar-legend lg:col-span-2 mt-10 border-t border-[#e4ddcf] pt-6">
+        <h3 className="mb-4 text-lg font-bold tracking-[0.1em] uppercase text-misal-red">
           Tiempos Litúrgicos
         </h3>
         <div className="flex flex-wrap gap-3">

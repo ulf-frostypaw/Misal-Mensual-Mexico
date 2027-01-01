@@ -11,6 +11,28 @@ const FONT_SCALE_STEP = 0.1
 const FONT_SCALE_MIN = 0.8
 const FONT_SCALE_MAX = 1.6
 
+// Genera el mismo id que remarkSections para enlazar al índice del día.
+function slugifyHeading(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+}
+
+function extractHeadings(raw: string): { title: string; id: string }[] {
+  const headings: { title: string; id: string }[] = []
+  for (const line of raw.split('\n')) {
+    const match = line.match(/^#\s+(.+?)\s*$/)
+    if (!match) continue
+    const title = match[1].replace(/\*\*/g, '').trim()
+    if (title) headings.push({ title, id: slugifyHeading(title) })
+  }
+  return headings
+}
+
 const App = () => {
   const pathname = usePathname()
   const entry = findMisalEntry(pathname)
@@ -43,35 +65,63 @@ const App = () => {
       <div key={pathname} className={fading ? 'misal-fade-out' : 'misal-fade-in'}>
         {entry ? (
           <>
-            <div className="flex items-center justify-end gap-2 mb-6">
-              <span className="text-sm text-misal-ink/60">Tamaño de letra</span>
-              <button
-                type="button"
-                onClick={decreaseFont}
-                disabled={fontScale <= FONT_SCALE_MIN}
-                aria-label="Reducir letra"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-[#e4ddcf] text-misal-ink transition hover:bg-misal-red hover:text-white disabled:opacity-40 disabled:cursor-default"
-              >
-                A−
-              </button>
-              <button
-                type="button"
-                onClick={increaseFont}
-                disabled={fontScale >= FONT_SCALE_MAX}
-                aria-label="Aumentar letra"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-[#e4ddcf] text-misal-ink transition hover:bg-misal-red hover:text-white disabled:opacity-40 disabled:cursor-default"
-              >
-                A+
-              </button>
-            </div>
+            {(() => {
+              const headings = extractHeadings(entry.raw)
+              return (
+                <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3">
+                  {headings.length > 0 ? (
+                    <nav
+                      aria-label="Secciones del día"
+                      className="flex flex-wrap items-center gap-2 text-sm"
+                    >
+                      <span className="text-misal-ink/60">En esta página:</span>
+                      {headings.map((heading) => (
+                        <a
+                          key={`${heading.id}-${heading.title}`}
+                          href={`#${heading.id}`}
+                          className="rounded-full border border-[#e4ddcf] bg-misal-cream px-3 py-1 text-misal-ink/80 transition hover:border-misal-red hover:bg-misal-red hover:text-white"
+                        >
+                          {heading.title}
+                        </a>
+                      ))}
+                    </nav>
+                  ) : (
+                    <span />
+                  )}
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-sm text-misal-ink/60">Tamaño de letra</span>
+                    <button
+                      type="button"
+                      onClick={decreaseFont}
+                      disabled={fontScale <= FONT_SCALE_MIN}
+                      aria-label="Reducir letra"
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-[#e4ddcf] text-misal-ink transition hover:bg-misal-red hover:text-white disabled:opacity-40 disabled:cursor-default"
+                    >
+                      A−
+                    </button>
+                    <button
+                      type="button"
+                      onClick={increaseFont}
+                      disabled={fontScale >= FONT_SCALE_MAX}
+                      aria-label="Aumentar letra"
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-[#e4ddcf] text-misal-ink transition hover:bg-misal-red hover:text-white disabled:opacity-40 disabled:cursor-default"
+                    >
+                      A+
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
             <div style={{ zoom: fontScale }}>
               <ReportProvider filePath={entry.filePath} raw={entry.raw}>
                 <MDXProvider components={mdxComponents}>
-                  <entry.component />
+                  <div className="misal-doc space-y-8 rounded-2xl border border-[#e4ddcf] bg-misal-cream p-6 shadow-sm sm:p-10">
+                    <entry.component />
+                  </div>
                 </MDXProvider>
               </ReportProvider>
             </div>
-            <nav className="mt-8 flex items-center justify-between gap-3">
+            <nav className="no-print mt-8 flex items-center justify-between gap-3">
               <button
                 type="button"
                 disabled={!prevEntry}
